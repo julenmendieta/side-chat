@@ -37,7 +37,8 @@ The mod needs a Claude Code build that loads mods (hooks modules).
 | type in the pane, then `send` | Asks the next question. The side chat keeps its own thread. |
 | **Use in prompt** | Adds the last side-chat answer to the main prompt box. |
 | **New** | Clears the side-chat thread. |
-| **Close** or `Esc` | Closes the pane. The thread stays for the session. |
+| `Esc` | Returns the keys to the main prompt; the pane stays open. `ctrl+x tab` goes back into it. |
+| **Close** or `ctrl+x x` | Closes the pane. The thread stays for the session. |
 
 See [examples/](examples/) for sample sessions.
 

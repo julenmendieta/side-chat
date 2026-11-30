@@ -11,7 +11,7 @@ export const register: Register = on => {
   })
 
   on('command.run', { command: 'side' }, async ($, e) => {
-    await $.ui.open({ id: PANE, title: 'Side chat', focus: true, closeOnEscape: true, backgroundColor: 'transparent' })
+    await $.ui.open({ id: PANE, title: 'Side chat', focus: true, backgroundColor: 'transparent' })
     void openAndAskQuestion($, e.args)
 
     return { text: 'Side chat opened.' }
