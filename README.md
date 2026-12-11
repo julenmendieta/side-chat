@@ -34,6 +34,7 @@ The mod needs a Claude Code build that loads mods (hooks modules).
 | --- | --- |
 | `/side` | Opens the side chat pane. |
 | `/side <question>` | Opens the pane and asks the question. |
+| `/side /<skill> <args>` | Runs the skill in the side chat, read-only. Where the skill would write a file or start an agent, the answer holds what it would write. |
 | type in the pane, then `send` | Asks the next question. The side chat keeps its own thread. |
 | **Use in prompt** | Adds the last side-chat answer to the main prompt box. |
 | **New** | Clears the side-chat thread. |
@@ -47,13 +48,15 @@ See [examples/](examples/) for sample sessions.
 ```
 /side <question>
    └─► $.agent.spawn({ subagentType: 'fork', prompt: side-chat turns so far + question })
-          ├─ tool.check: a call of the fork outside the read-only table → deny; Bash not marked read-only → classifier; a read-only call that would ask → allow
-          ├─ the fork reads files and runs read-only commands, in the background
+          ├─ tool.call, then tool.check: a call of the fork, or of an agent it started, outside the read-only table → deny; Bash not marked read-only → classifier; at tool.check, a read-only call that would ask → allow
+          ├─ the fork reads files, runs read-only commands and follows skills, in the background
           └─► agent.report: the answer goes into the pane; the main thread gets no notice
 ```
 
 - The fork is a background subagent with the main conversation, its model, and its tools. The mod denies every call that is not read-only.
 - The `READ_ONLY_TOOLS` table in [hooks/register.tsx](hooks/register.tsx) lists the tools the fork may call. Edits, writes, agents, MCP tools, and other commands are denied. A Bash command that the engine does not mark read-only goes to `$.model.classify`: it runs when the classifier answers `read-only`, and it is denied on any other answer or a failed classification. A read-only call runs without a permission prompt. A deny rule in your settings still blocks it.
+- `Skill` is in the table: loading a skill only adds its instructions, and each call the skill leads to is checked on its own. A skill that runs as its own agent (a forked skill) is checked too, since the check covers every agent that a side-chat agent started, at any depth.
+- The check runs at `tool.call`, as a call is about to run, and again at `tool.check`. An organization's policy plugin may settle `tool.check` past personal plugins; the refusal at `tool.call` still holds. The classifier's labels are kept per call, so a Bash call is classified once.
 - Before the first turn of a session, and after `/clear`, there is nothing to fork. The mod then starts the `Explore` agent with no history, and the pane says why the fork did not start before Explore answers.
 - The side-chat thread is session state: it lives through a reload of the mod and ends with the session.
 
