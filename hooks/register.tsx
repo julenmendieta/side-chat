@@ -19,10 +19,11 @@ export const register: Register = on => {
     return { text: 'Side chat opened.' }
   })
 
-  // A call of a side-chat agent, or of an unknown agent while a spawn has not named its agent, may only read.
+  // A call of a side-chat agent, of an agent it started, or of an unknown agent while a spawn has not named its agent,
+  // may only read.
   on('tool.check', async ($, e, next) => {
     if (e.agentId === undefined) return next(e)
-    const role = await roleOf($, e.agentId).catch((): AgentRole => 'maybe-side-chat')
+    const role = await checkedRoleOf($, e.agentId).catch((): AgentRole => 'maybe-side-chat')
     if (role === 'other') return next(e)
     if (!(await isReadOnlyCall($, e.tool, e.input, e.isReadOnly === true))) {
       return { decision: 'deny', reason: `side chat: ${e.tool} is not a read-only call; use ${READ_ONLY_TOOL_NAMES}` }
@@ -30,6 +31,19 @@ export const register: Register = on => {
 
     return withoutPrompt(await next(e))
   })
+
+  // The same check as a call is about to run: an organization's policy plugin may settle `tool.check` past this
+  // plugin, and a refusal here still holds.
+  on('tool.call', async ($, e, next) => {
+    if (e.agentId === undefined) return next(e)
+    const role = await checkedRoleOf($, e.agentId).catch((): AgentRole => 'maybe-side-chat')
+    if (role === 'other') return next(e)
+    if (!(await isReadOnlyCall($, e.tool, argumentsOf(e), false))) {
+      return { deny: `side chat: ${e.tool} is not a read-only call; use ${READ_ONLY_TOOL_NAMES}` }
+    }
+
+    return next(e)
+  }).catch(($, e, next) => (next.called ? next(e) : { deny: 'side chat: the read-only check failed' }))
 
   on('agent.report', async ($, e, next) => {
     const open = await read($, openQuestion)
@@ -57,7 +71,7 @@ export const register: Register = on => {
 
     return (
       <Box flexDirection="column">
-        {turns.length === 0 && <Text dimColor>Ask about the conversation. Claude here reads files and runs read-only commands only. The main thread does not see this chat.</Text>}
+        {turns.length === 0 && <Text dimColor>Ask about the conversation, or run a skill with /name. Claude here reads files and runs read-only commands only. The main thread does not see this chat.</Text>}
         {turns.map((turn, i) => {
           const author = AUTHORS[turn.author]
           return (
@@ -130,6 +144,8 @@ const READ_ONLY_TOOLS = [
   { tool: 'WebFetch', needsReadOnlyInput: false },
   { tool: 'WebSearch', needsReadOnlyInput: false },
   { tool: 'ToolSearch', needsReadOnlyInput: false },
+  // Loading a skill only adds its instructions; each call it leads to is checked on its own.
+  { tool: 'Skill', needsReadOnlyInput: false },
   { tool: 'Bash', needsReadOnlyInput: true },
 ] as const
 
@@ -150,11 +166,28 @@ const isReadOnlyCall = async ($: EngineInterface, tool: string, input: unknown, 
   return (await classifyCall($, tool, input)) === READ_ONLY_LABEL
 }
 
-// A failed classification counts as a call that changes state.
+// A tool call's own arguments, without the keys the engine adds beside them.
+const argumentsOf = (call: Record<string, unknown>): Record<string, unknown> => {
+  const { tool: _tool, agentId: _agentId, tool_use_id: _toolUseId, consent: _consent, requestMeta: _requestMeta, ...args } = call
+
+  return args
+}
+
+// Labels by call, so a call classified at `tool.call` is not classified again at `tool.check`.
+const labels = new Map<string, string>()
+const LABELS_LIMIT = 200
+
+// A failed classification counts as a call that changes state, and is not kept.
 const classifyCall = async ($: EngineInterface, tool: string, input: unknown): Promise<string | undefined> => {
   const call = `Does this ${tool} call only read, or can it change files, processes, or remote state? ${JSON.stringify(input)}`
+  const known = labels.get(call)
+  if (known !== undefined) return known
+  const label = await $.model.classify(call, CALL_LABELS).catch(() => undefined)
+  if (label === undefined) return undefined
+  if (labels.size >= LABELS_LIMIT) labels.clear()
+  labels.set(call, label)
 
-  return $.model.classify(call, CALL_LABELS).catch(() => undefined)
+  return label
 }
 
 const withoutPrompt = (verdict: ToolCheckVerdict): ToolCheckVerdict =>
@@ -174,6 +207,22 @@ const roleOf = async ($: EngineInterface, agentId: string): Promise<AgentRole> =
   const open = await read($, openQuestion)
 
   return open !== null && open.agentId === null ? 'maybe-side-chat' : 'other'
+}
+
+// The role of the agent a call runs in, where an agent started by a side-chat agent, such as a forked skill, at any
+// depth, counts as `side-chat`.
+const checkedRoleOf = async ($: EngineInterface, agentId: string): Promise<AgentRole> => {
+  const role = await roleOf($, agentId)
+  if (role !== 'other') return role
+  const [agents, spawned] = await Promise.all([$.agent.list(), read($, spawnedAgents)])
+  let parentId = agents.find(agent => agent.id === agentId)?.parentId
+  for (let depth = 0; parentId !== undefined && depth < agents.length; depth++) {
+    const parent = agents.find(agent => agent.id === parentId)
+    if (spawned.includes(parentId) || parent?.spawnedBy === PLUGIN) return 'side-chat'
+    parentId = parent?.parentId
+  }
+
+  return 'other'
 }
 
 // Opens the question in `openQuestion`, appends it to `thread`, adds the started agent to `spawnedAgents`,
@@ -269,6 +318,7 @@ const sidePrompt = (turns: SideTurn[], question: string): string =>
   [
     'This is a side chat, a branch of the conversation above. The main thread does not see it.',
     `You may call only read-only tools: ${READ_ONLY_TOOL_NAMES}. Every other call is denied. Do not edit files, do not start agents, and do not run commands that change state.`,
+    'A slash command in the question names a skill: load it with the Skill tool and follow it with these tools. Where the skill would write a file or start an agent, put what it would write in your answer instead.',
     'Answer the question directly and briefly. Your final message is the answer the user reads.',
     ...turns
       .filter(turn => turn.author !== 'error')
