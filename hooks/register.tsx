@@ -124,11 +124,11 @@ export const register: Register = on => {
         {isAsking && <Text dimColor>Claude is reading…</Text>}
         <Input key="question" placeholder="Ask the side chat" submitLabel="send" autoFocus rows={3} onSubmit={value => void openAndAskQuestion($, value)} />
         <Box>
-          <Button key="use" label="Use in prompt" onPress={() => lastReply && $.prompt.fill({ text: textForMain(lastReply.text), mode: 'append' })} />
-          <Text> </Text>
           <Button key="new" label="New" onPress={() => update($, thread, () => [])} />
           <Text> </Text>
           <Button key="close" label="Close" onPress={() => $.ui.close({ id: PANE })} />
+          <Text> </Text>
+          <Button key="use" label="Use in prompt" onPress={() => lastReply && $.prompt.fill({ text: textForMain(lastReply.text), mode: 'append' })} />
         </Box>
       </Box>
     )
