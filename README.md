@@ -36,10 +36,13 @@ The mod needs a Claude Code build that loads mods (hooks modules).
 | `/side <question>` | Opens the pane and asks the question. |
 | `/side /<skill> <args>` | Runs the skill in the side chat, read-only. Where the skill would write a file or start an agent, the answer holds what it would write. |
 | type in the pane, then `send` | Asks the next question. The side chat keeps its own thread. |
-| **Use in prompt** | Adds the last side-chat answer to the main prompt box. |
+| **Copy** | Under a block the side chat wrote for the main chat: puts its text on the clipboard. |
+| **Use in prompt** | Adds the last answer's text for the main chat to the main prompt box, or the whole answer when it has none. Nothing is sent. |
 | **New** | Clears the side-chat thread. |
 | `Esc` | Returns the keys to the main prompt; the pane stays open. `ctrl+x tab` goes back into it. |
 | **Close** or `ctrl+x x` | Closes the pane. The thread stays for the session. |
+
+Ask the side chat to write something for the main chat, such as a message or a prompt, and it puts exactly that text in a `for-main` block. The pane draws each such block in its own frame, headed "For the main chat", with a **Copy** button.
 
 See [examples/](examples/) for sample sessions.
 

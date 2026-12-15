@@ -1,9 +1,10 @@
 import { atom, read, update } from 'claude-code'
-import type { EngineInterface, Register } from 'claude-code'
+import type { EngineInterface, Register, UiCopyArgs } from 'claude-code'
 
 import type { SideTurn } from '../types'
 import { fitTables } from './fit-tables'
 import type { AnswerPart } from './fit-tables'
+import { splitForMain, textForMain } from './for-main'
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -85,16 +86,36 @@ export const register: Register = on => {
             >
               <Text bold color={author.color}>{author.label}</Text>
               {author.isMarkdown
-                ? partsOf(turn.text).map((part, j, parts) =>
-                    'markdown' in part ? (
-                      <Markdown key={`turn-${i}-${j}`} text={part.markdown} />
-                    ) : (
-                      <Box key={`turn-${i}-${j}`} flexDirection="column" marginTop={j > 0 ? 1 : 0} marginBottom={j < parts.length - 1 && 'markdown' in parts[j + 1]! ? 1 : 0}>
-                        <Text>{part.top}</Text>
-                        <Text bold>{part.head}</Text>
-                        <Text>{part.body}</Text>
-                      </Box>
-                    ),
+                ? splitForMain(turn.text).flatMap((piece, k, pieces) =>
+                    'forMain' in piece
+                      ? [
+                          <Box
+                            key={`turn-${i}-main-${k}`}
+                            flexDirection="column"
+                            marginTop={k > 0 ? 1 : 0}
+                            marginBottom={k < pieces.length - 1 ? 1 : 0}
+                            paddingX={1}
+                            borderStyle="round"
+                            borderColor="suggestion"
+                          >
+                            <Text dimColor>For the main chat</Text>
+                            <Text>{piece.forMain}</Text>
+                            <Box>
+                              <Button key={`copy-${i}-${k}`} label="Copy" onPress={press => copyForMain($, piece.forMain, press.surface)} />
+                            </Box>
+                          </Box>,
+                        ]
+                      : partsOf(piece.markdown).map((part, j, parts) =>
+                          'markdown' in part ? (
+                            <Markdown key={`turn-${i}-${k}-${j}`} text={part.markdown} />
+                          ) : (
+                            <Box key={`turn-${i}-${k}-${j}`} flexDirection="column" marginTop={j > 0 ? 1 : 0} marginBottom={j < parts.length - 1 && 'markdown' in parts[j + 1]! ? 1 : 0}>
+                              <Text>{part.top}</Text>
+                              <Text bold>{part.head}</Text>
+                              <Text>{part.body}</Text>
+                            </Box>
+                          ),
+                        ),
                   )
                 : <Text>{turn.text}</Text>}
             </Box>
@@ -103,7 +124,7 @@ export const register: Register = on => {
         {isAsking && <Text dimColor>Claude is reading…</Text>}
         <Input key="question" placeholder="Ask the side chat" submitLabel="send" autoFocus rows={3} onSubmit={value => void openAndAskQuestion($, value)} />
         <Box>
-          <Button key="use" label="Use in prompt" onPress={() => lastReply && $.prompt.fill({ text: lastReply.text, mode: 'append' })} />
+          <Button key="use" label="Use in prompt" onPress={() => lastReply && $.prompt.fill({ text: textForMain(lastReply.text), mode: 'append' })} />
           <Text> </Text>
           <Button key="new" label="New" onPress={() => update($, thread, () => [])} />
           <Text> </Text>
@@ -126,6 +147,12 @@ const spawnedAgents = atom({ plugin: 'side-chat', key: 'spawnedAgents' } as cons
 
 // The columns a framed turn's border and padding take from the pane's body.
 const FRAME_COLUMNS = 4
+
+// Puts a `for-main` block on the clipboard of the surface the press came from, and says whether it took.
+const copyForMain = async ($: EngineInterface, text: string, surface: UiCopyArgs['surface']): Promise<void> => {
+  const copied = await $.ui.copy({ text, surface })
+  $.ui.toast(copied.isCopied ? 'Copied for the main chat' : `Not copied: ${copied.reason}`)
+}
 
 // One row per author of a turn: the header, its color, whether a box frames the turn, and whether the text is markdown.
 const AUTHORS = {
@@ -320,6 +347,7 @@ const sidePrompt = (turns: SideTurn[], question: string): string =>
     `You may call only read-only tools: ${READ_ONLY_TOOL_NAMES}. Every other call is denied. Do not edit files, do not start agents, and do not run commands that change state.`,
     'A slash command in the question names a skill: load it with the Skill tool and follow it with these tools. Where the skill would write a file or start an agent, put what it would write in your answer instead.',
     'Answer the question directly and briefly. Your final message is the answer the user reads.',
+    'When the user asks for text meant for the main chat, such as a message or a prompt for the main session, put exactly that text in a fenced block tagged for-main: a line ```for-main, the text, then a line ```. Use four backticks for both fence lines when the text holds a code block. Put nothing else in the block: the pane draws it with a Copy button.',
     ...turns
       .filter(turn => turn.author !== 'error')
       .map(turn => `${turn.author === 'you' ? 'User' : 'You'} (side chat): ${turn.text}`),
